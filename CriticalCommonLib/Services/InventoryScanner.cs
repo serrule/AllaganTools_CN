@@ -10,6 +10,7 @@ using CriticalCommonLib.Models;
 using CriticalCommonLib.Services.Ui;
 using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Addon.Lifecycle.AddonArgTypes;
+using Dalamud.Hooking;
 using Dalamud.Memory;
 using Dalamud.Plugin.Services;
 using Dalamud.Utility.Signatures;
@@ -101,6 +102,7 @@ namespace CriticalCommonLib.Services
             _framework.RunOnFrameworkThread(() =>
             {
                 _gameInteropProvider.InitializeFromAttributes(this);
+                _containerInfoNetworkHook?.Enable();
             });
             framework.Update += FrameworkOnUpdate;
             _gameUiManager.UiVisibilityChanged += GameUiManagerOnUiManagerVisibilityChanged;
@@ -418,15 +420,51 @@ namespace CriticalCommonLib.Services
 
         public event ContainerInfoReceivedDelegate? ContainerInfoReceived;
 
+        private unsafe delegate void* ContainerInfoNetworkData(int a2, int* a3);
+
         private unsafe delegate void* ItemMarketBoardInfoData(nint networkInstance, int a2, int* a3);
 
         private unsafe delegate void* NpcSpawnData(int* a1, int a2, int* a3);
 
-        //国服适配：原本这里通过 ContainerInfo 网络包 hook 来标记背包已加载（雇员背包、部队背包、房屋储物柜），
-        //但国服客户端匹配不到该函数签名，hook 不会生效，导致这些背包永远不会被扫描。
-        //现改为在 IsBagAvailable 中直接检查游戏 InventoryContainer 自身的 IsLoaded 标记。
+        //If the signature for these are ever lost, find the ProcessZonePacketDown signature in Dalamud and then find the relevant function based on the opcode.
+        //国服适配：保留原 hook；国服客户端匹配不到该签名时 hook 不生效，由 IsBagAvailable 中的 InventoryContainer.IsLoaded 兜底。
+        [Signature("E8 ?? ?? ?? ?? E9 ?? ?? ?? ?? 48 8B D7 41 8B CE E8 ?? ?? ?? ?? E9 ?? ?? ?? ?? 48 8B D7 41 8B CE E8 ?? ?? ?? ?? E9 ?? ?? ?? ?? 48 8B D7 41 8B CE E8 ?? ?? ?? ?? E9 ?? ?? ?? ?? 48 8D 57 10", DetourName = nameof(ContainerInfoDetour), UseFlags = SignatureUseFlags.Hook)]
+        private Hook<ContainerInfoNetworkData>? _containerInfoNetworkHook = null;
 
         private readonly HashSet<InventoryType> _loadedInventories = new();
+
+        private unsafe void* ContainerInfoDetour(int seq, int* a3)
+        {
+            try
+            {
+                if (a3 != null)
+                {
+                    var ptr = (IntPtr)a3 + 16;
+                    var containerInfo = NetworkDecoder.DecodeContainerInfo(ptr);
+                    if (Enum.IsDefined(typeof(InventoryType), containerInfo.containerId))
+                    {
+                        var inventoryType = (InventoryType)containerInfo.containerId;
+                        //Delay just in case the items haven't loaded.
+                        _framework.RunOnTick(() =>
+                            {
+                                _loadedInventories.Add(inventoryType);
+                                ContainerInfoReceived?.Invoke(containerInfo, inventoryType);
+                            },
+                            TimeSpan.FromMilliseconds(100));
+                        ;
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                _framework.RunOnFrameworkThread(() =>
+                {
+                    _pluginLog.Error(e, "shits broke yo");
+                });
+            }
+
+            return _containerInfoNetworkHook!.Original(seq, a3);
+        }
 
         public void ParseBags()
         {
@@ -2261,6 +2299,8 @@ namespace CriticalCommonLib.Services
                 _pluginLog.Verbose("Disposing {type} ({this})", GetType().Name, this);
                 _running = false;
                 _framework.Update -= FrameworkOnUpdate;
+                _containerInfoNetworkHook?.Dispose();
+                _containerInfoNetworkHook = null;
                 _clientState.Logout -= ClientStateOnLogout;
                 _characterMonitor.OnActiveRetainerChanged -= CharacterMonitorOnOnActiveRetainerChanged;
                 _characterMonitor.OnCharacterUpdated -= CharacterMonitorOnOnCharacterUpdated;
