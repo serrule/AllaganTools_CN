@@ -220,26 +220,28 @@ namespace CriticalCommonLib.Models
             };
         }
 
+        //国服 7.59（已包含 7.5 版本房屋上限调整）：室外摆放/仓库上限 小型 40、中型 60、大型 80
         public static short GetExternalSlots(this PlotSize zone)
         {
             return zone switch
             {
-                PlotSize.Cottage => 20,
-                PlotSize.House => 30,
-                PlotSize.Mansion => 40,
+                PlotSize.Cottage => 40,
+                PlotSize.House => 60,
+                PlotSize.Mansion => 80,
                 _ => 0
             };
         }
 
+        //国服 7.59（已包含 7.5 版本房屋上限调整）：室内摆放/仓库上限 小型 300、中型 450、大型 600、公寓/个人房间 150
         public static short GetInternalSlots(this PlotSize zone)
         {
             return zone switch
             {
-                PlotSize.Cottage => 200,
-                PlotSize.House => 300,
-                PlotSize.Mansion => 400,
-                PlotSize.Apartment => 100,
-                PlotSize.Room => 100,
+                PlotSize.Cottage => 300,
+                PlotSize.House => 450,
+                PlotSize.Mansion => 600,
+                PlotSize.Apartment => 150,
+                PlotSize.Room => 150,
                 _ => 0
             };
         }
